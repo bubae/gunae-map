@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>구내식당 후보 뷰어</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  /* 등급은 근거 강도 순서가 있는 ordinal — 파랑 단일 색조 램프.
+     light는 step 250보다 밝지 않게, dark는 step 600보다 어둡지 않게. */
+  :root {
+    color-scheme: light;
+    --surface-1: #fcfcfb;
+    --page: #f9f9f7;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --muted: #898781;
+    --gridline: #e1e0d9;
+    --baseline: #c3c2b7;
+    --border: rgba(11,11,11,0.10);
+    --biz-general: #2a78d6;   /* 일반음식점 */
+    --biz-rest:    #eb6834;   /* 휴게음식점 */
+    --biz-bakery:  #1baf7a;   /* 제과점영업 */
+    --biz-unknown: #898781;   /* 업종 미상 */
+    --warn: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-1: #1a1a19;
+      --page: #0d0d0d;
+      --text-primary: #ffffff;
+      --text-secondary: #c3c2b7;
+      --muted: #898781;
+      --gridline: #2c2c2a;
+      --baseline: #383835;
+      --border: rgba(255,255,255,0.10);
+      --biz-general: #3987e5;
+      --biz-rest:    #d95926;
+      --biz-bakery:  #199e70;
+      --biz-unknown: #898781;
+      --warn: #e66767;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-1: #1a1a19;
+    --page: #0d0d0d;
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2b7;
+    --muted: #898781;
+    --gridline: #2c2c2a;
+    --baseline: #383835;
+    --border: rgba(255,255,255,0.10);
+    --biz-general: #3987e5;
+    --biz-rest:    #d95926;
+    --biz-bakery:  #199e70;
+    --biz-unknown: #898781;
+    --warn: #e66767;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text-primary);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    padding: 12px 16px 0;
+  }
+  h1 { font-size: 16px; margin: 0 0 2px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
+
+  /* 필터는 차트 위 한 줄에 */
+  .filters {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 0 16px 10px;
+  }
+  .filters input[type="search"], .filters select {
+    font: inherit; padding: 5px 8px; border-radius: 6px;
+    border: 1px solid var(--baseline);
+    background: var(--surface-1); color: var(--text-primary);
+  }
+  .filters input[type="search"] { min-width: 200px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--baseline); background: var(--surface-1);
+    color: var(--text-secondary); user-select: none;
+  }
+  .chip input { margin: 0; }
+  .chip[data-on="true"] { color: var(--text-primary); border-color: var(--muted); }
+  .swatch {
+    width: 10px; height: 10px; border-radius: 3px; flex: none;
+    box-shadow: 0 0 0 2px var(--surface-1);
+  }
+  .spacer { flex: 1; }
+  .count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  button.ghost {
+    font: inherit; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--baseline);
+    background: var(--surface-1); color: var(--text-secondary);
+  }
+
+  main { display: grid; grid-template-columns: 1fr 420px; gap: 12px; padding: 0 16px 16px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+
+  #map {
+    height: calc(100vh - 190px); min-height: 380px;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface-1);
+  }
+  .panel {
+    height: calc(100vh - 190px); min-height: 380px; overflow: auto;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface-1);
+  }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  thead th {
+    position: sticky; top: 0; background: var(--surface-1);
+    text-align: left; font-weight: 600; color: var(--text-secondary);
+    padding: 8px 10px; border-bottom: 1px solid var(--baseline);
+  }
+  tbody td { padding: 7px 10px; border-bottom: 1px solid var(--gridline); vertical-align: top; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: color-mix(in oklab, var(--text-primary) 5%, transparent); }
+  tbody tr[data-active="true"] { background: color-mix(in oklab, var(--biz-general) 14%, transparent); }
+  .name { font-weight: 600; }
+  .addr { color: var(--text-secondary); font-size: 12px; }
+  .g { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .score { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .empty { padding: 24px; color: var(--text-secondary); text-align: center; }
+
+  /* 색은 등급(순서형), 모양은 종류(범주형)로 분리한다.
+     한 채널에 두 의미를 겹치면 둘 다 못 읽는다. */
+  .pin { box-shadow: 0 0 0 2px var(--surface-1); }
+  .pin.cafeteria { border-radius: 50%; }
+  .pin.buffet { border-radius: 2px; transform: rotate(45deg); }
+  /* clip-path는 box-shadow까지 잘라내므로 테두리를 drop-shadow로 대신한다. */
+  .pin.driver, .shape.driver {
+    clip-path: polygon(50% 0%, 100% 100%, 0% 100%);
+    box-shadow: none;
+    filter: drop-shadow(0 0 1px var(--surface-1)) drop-shadow(0 0 1px var(--surface-1));
+  }
+  .shape {
+    width: 11px; height: 11px; flex: none;
+    box-shadow: 0 0 0 2px var(--surface-1);
+    background: var(--text-secondary);
+  }
+  .shape.cafeteria { border-radius: 50%; }
+  .shape.buffet { border-radius: 2px; transform: rotate(45deg); }
+
+  .leaflet-popup-content { margin: 10px 12px; font: inherit; }
+  .pop-name { font-weight: 600; margin-bottom: 2px; }
+  .pop-meta { color: var(--text-secondary); font-size: 12px; }
+  .pop-notice {
+    margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--gridline);
+    font-size: 12px; color: var(--text-secondary);
+  }
+  .pop-notice.warn { color: var(--warn); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>일반인 개방 구내식당 후보</h1>
+  <p class="sub">
+    <strong>색</strong>=업종 · <strong>크기</strong>=근거 등급 · <strong>모양</strong>=●구내식당 ◆한식뷔페 ▲기사식당.
+    개방 여부는 <strong>추정</strong>이며 방문 전 확인이 필요합니다.
+  </p>
+  <p class="sub">2026-08-21 기준 2,429곳 (C 등급 이상) · 출처: 서울 열린데이터광장 · 경기데이터드림 · 공공데이터포털 · 카카오 로컬 · OpenStreetMap</p>
+</header>
+
+<!-- 등급이 2개 이상이므로 범례는 항상 표시. 색만으로 구분하지 않도록 라벨을 함께 둔다. -->
+<div class="filters" id="filters">
+  <label class="chip" data-on="true"><input type="checkbox" name="biz" value="일반음식점" checked>
+    <span class="swatch" style="background:var(--biz-general)"></span>일반음식점</label>
+  <label class="chip" data-on="true"><input type="checkbox" name="biz" value="휴게음식점" checked>
+    <span class="swatch" style="background:var(--biz-rest)"></span>휴게음식점</label>
+  <label class="chip" data-on="true"><input type="checkbox" name="biz" value="제과점영업" checked>
+    <span class="swatch" style="background:var(--biz-bakery)"></span>제과점</label>
+  <label class="chip" data-on="true"><input type="checkbox" name="biz" value="미상" checked>
+    <span class="swatch" style="background:var(--biz-unknown)"></span>업종 미상</label>
+
+  <span style="width:1px;height:20px;background:var(--gridline)"></span>
+  <label class="chip" data-on="true"><input type="checkbox" value="A" checked>A</label>
+  <label class="chip" data-on="true"><input type="checkbox" value="B" checked>B</label>
+  <label class="chip" data-on="true"><input type="checkbox" value="C" checked>C</label>
+  <label class="chip" data-on="false"><input type="checkbox" value="hold">보류</label>
+
+  <span style="width:1px;height:20px;background:var(--gridline)"></span>
+  <label class="chip" data-on="true"><input type="checkbox" name="kind" value="cafeteria" checked>
+    <span class="shape cafeteria"></span>구내식당</label>
+  <label class="chip" data-on="true"><input type="checkbox" name="kind" value="buffet" checked>
+    <span class="shape buffet"></span>한식뷔페</label>
+  <label class="chip" data-on="true"><input type="checkbox" name="kind" value="driver" checked>
+    <span class="shape driver"></span>기사식당</label>
+
+  <select id="floor">
+    <option value="">층 전체</option>
+    <option value="지하">지하</option>
+    <option value="2층이상">2층 이상</option>
+    <option value="1층">1층</option>
+    <option value="미상">미상</option>
+  </select>
+  <select id="district"><option value="">자치구 전체</option></select>
+  <input type="search" id="q" placeholder="상호·주소 검색" autocomplete="off">
+
+  <span class="spacer"></span>
+  <span class="count" id="count"></span>
+  <button class="ghost" id="theme">테마</button>
+</div>
+
+<main>
+  <div id="map"></div>
+  <!-- 표 보기 — 지도를 못 읽는 경우의 대체 경로 -->
+  <div class="panel">
+    <table>
+      <thead><tr><th>등급</th><th>상호</th><th>층</th><th>점수</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>조건에 맞는 결과가 없습니다.</div>
+  </div>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const GRADE_ORDER = {A: 0, B: 1, C: 2, hold: 3};
+
+// 색 = 업종(범주형). 등급은 순서가 있으므로 색이 아니라 크기로 나타낸다 —
+// 무지개색을 순서에 쓰면 어느 쪽이 위인지 읽히지 않는다.
+const BIZ_VAR = {
+  '일반음식점': '--biz-general',
+  '휴게음식점': '--biz-rest',
+  '제과점영업': '--biz-bakery',
+};
+// 크기 = 등급. A가 가장 크고 보류가 가장 작다.
+const GRADE_SIZE = {A: 16, B: 13, C: 10, hold: 8};
+const KIND_LABEL = {cafeteria: '구내식당', buffet: '한식뷔페', driver: '기사식당'};
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+function bizVar(t) { return BIZ_VAR[t] || '--biz-unknown'; }
+function bizColor(t) { return cssVar(bizVar(t)); }
+
+const map = L.map('map', {zoomControl: true}).setView([37.5665, 126.978], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '© OpenStreetMap'
+}).addTo(map);
+
+const layer = L.layerGroup().addTo(map);
+let all = [], markers = new Map(), activeId = null;
+
+function districtOf(addr) {
+  const m = (addr || '').match(/서울(?:특별시)?\s+(\S+구)/);
+  return m ? m[1] : '';
+}
+
+function popupHtml(p) {
+  const warn = p.legal_status === 'gray' || p.legal_status === 'clear_addr';
+  return `<div class="pop-name">${escapeHtml(p.name)}</div>
+    <div class="pop-meta">${escapeHtml(p.address || '')}</div>
+    <div class="pop-meta">등급 ${p.grade} · 점수 ${p.score} · 근거 계열 ${p.families_hit}개</div>
+    <div class="pop-meta">${KIND_LABEL[p.venue_kind] || '구내식당'}${p.floor_tier ? ' · ' + escapeHtml(p.floor_tier) : ''} · ${escapeHtml(p.license_type || '업종 미상')}${p.tel ? ' · ' + escapeHtml(p.tel) : ''}</div>
+    <div class="pop-notice${warn ? ' warn' : ''}">${escapeHtml(p.notice || '')}</div>`;
+}
+
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function selected(name) {
+  const sel = name
+    ? `#filters input[name="${name}"]`
+    : '#filters input[type=checkbox]:not([name])';
+  return new Set([...document.querySelectorAll(sel)].filter(c => c.checked).map(c => c.value));
+}
+
+function render() {
+  const grades = selected();
+  const kinds = selected('kind');
+  const bizes = selected('biz');
+  const district = document.getElementById('district').value;
+  const floor = document.getElementById('floor').value;
+  const q = document.getElementById('q').value.trim().toLowerCase();
+
+  const rows = all.filter(f => {
+    const p = f.properties;
+    if (!grades.has(p.grade)) return false;
+    if (!kinds.has(p.venue_kind || 'cafeteria')) return false;
+    if (!bizes.has(BIZ_VAR[p.license_type] ? p.license_type : '미상')) return false;
+    if (floor && (p.floor_tier || '미상') !== floor) return false;
+    if (district && districtOf(p.address) !== district) return false;
+    if (q && !((p.name + ' ' + (p.address || '')).toLowerCase().includes(q))) return false;
+    return true;
+  }).sort((a, b) =>
+    (GRADE_ORDER[a.properties.grade] - GRADE_ORDER[b.properties.grade]) ||
+    (b.properties.score - a.properties.score));
+
+  const surfaceColor = getComputedStyle(document.documentElement)
+    .getPropertyValue('--surface-1').trim();
+
+  layer.clearLayers();
+  markers.clear();
+  for (const f of rows) {
+    const [lng, lat] = f.geometry.coordinates;
+    const p = f.properties;
+    // 겹치는 마커를 가르기 위해 표면색 2px 링을 두른다.
+    const kind = p.venue_kind || 'cafeteria';
+    const size = GRADE_SIZE[p.grade] || 10;
+    const m = L.marker([lat, lng], {
+      icon: L.divIcon({
+        className: '',
+        html: `<div class="pin ${kind}" style="width:${size}px;height:${size}px;` +
+              `background:${bizColor(p.license_type)}"></div>`,
+        iconSize: [size, size], iconAnchor: [size / 2, size / 2]
+      })
+    });
+    m.bindPopup(popupHtml(p));
+    m.bindTooltip(`${p.name} · ${p.grade}`, {direction: 'top'});
+    m.on('click', () => highlight(p.id));
+    m.addTo(layer);
+    markers.set(p.id, m);
+  }
+
+  const tbody = document.getElementById('rows');
+  tbody.innerHTML = rows.map(f => {
+    const p = f.properties;
+    const kind = p.venue_kind || 'cafeteria';
+    return `<tr data-id="${p.id}">
+      <td><span class="g">
+        <span class="shape ${kind}" style="background:var(${bizVar(p.license_type)})"></span>${p.grade}
+      </span></td>
+      <td><div class="name">${escapeHtml(p.name)}</div>
+          <div class="addr">${escapeHtml(p.address || '')}</div></td>
+      <td class="addr">${escapeHtml(p.floor_tier || '')}</td>
+      <td class="score">${p.score}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('empty').hidden = rows.length > 0;
+  document.getElementById('count').textContent = `${rows.length.toLocaleString()}곳`;
+
+  tbody.querySelectorAll('tr').forEach(tr => {
+    tr.onclick = () => {
+      const id = Number(tr.dataset.id);
+      const m = markers.get(id);
+      if (m) { map.setView(m.getLatLng(), 17); m.openPopup(); }
+      highlight(id);
+    };
+  });
+}
+
+function highlight(id) {
+  activeId = id;
+  document.querySelectorAll('#rows tr').forEach(tr =>
+    tr.dataset.active = String(Number(tr.dataset.id) === id));
+  const row = document.querySelector(`#rows tr[data-id="${id}"]`);
+  if (row) row.scrollIntoView({block: 'nearest'});
+}
+
+document.getElementById('filters').addEventListener('change', e => {
+  const chip = e.target.closest('.chip');
+  if (chip) chip.dataset.on = String(e.target.checked);
+  render();
+});
+document.getElementById('q').addEventListener('input', render);
+document.getElementById('floor').addEventListener('change', render);
+document.getElementById('theme').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  render();
+});
+
+fetch('data.geojson')
+  .then(r => r.json())
+  .then(doc => {
+    all = doc.features;
+    const districts = [...new Set(all.map(f => districtOf(f.properties.address)))]
+      .filter(Boolean).sort();
+    const sel = document.getElementById('district');
+    for (const d of districts) {
+      const o = document.createElement('option');
+      o.value = o.textContent = d;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', render);
+    render();
+  })
+  .catch(err => {
+    document.getElementById('empty').hidden = false;
+    document.getElementById('empty').textContent = '데이터를 불러오지 못했습니다: ' + err;
+  });
+</script>
+</body>
+</html>
